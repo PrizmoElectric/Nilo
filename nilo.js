@@ -41,6 +41,7 @@ const { queryLetta, parseAction, chatLong } = require('./letta');
 const { getInventorySummary }    = require('./items');
 const { setBehavior, clearBehavior } = require('./behavior');
 const { buildOpenableIds, buildClimbableIds, createMovements, installDoorOpener, tryUnstuck, applyServerBlockOverrides, installLavaEscapeMonitor } = require('./movement');
+const { buildOreIds } = require('./ore-ids');
 const { equipShield, equipBestMeleeWeapon, equipAllArmor } = require('./combat');
 const { collectGrave, makeIsGrave, graveGridScan, runFarm, writeSign, wrapSignText } = require('./activities');
 const { installEasyAuth } = require('./easyauth');
@@ -210,6 +211,9 @@ function createBot() {
       bot._climbableIds = buildClimbableIds(bot);
       console.log(`[NILO] Climbable blocks cached: ${bot._climbableIds.size}`);
 
+      bot._oreIds = buildOreIds(bot);
+      console.log(`[NILO] Ore blocks cached: ${bot._oreIds.size}`);
+
       // registry-patch fires resolveMapping 3 s after chunk discovery; refresh at 5 s so
       // newly resolved modded doors/ladders (not yet in blocksByName at spawn) get added too.
       setTimeout(() => {
@@ -285,6 +289,11 @@ function createBot() {
         state.exploringEnabled = saved.exploringEnabled;
         console.log(`[NILO] Restoring exploringEnabled: ${state.exploringEnabled}`);
       }
+      if (saved && typeof saved.oreMiningEnabled === 'boolean') {
+        state.oreMiningEnabled = saved.oreMiningEnabled;
+      }
+      if (saved && typeof saved.tunnelWidth === 'number')  state.tunnelWidth  = saved.tunnelWidth;
+      if (saved && typeof saved.tunnelHeight === 'number') state.tunnelHeight = saved.tunnelHeight;
 
       if (saved && saved.mode !== 'idle' && saved.mode !== 'follow') {
         console.log(`[NILO] Restoring behavior: ${saved.mode}`);
@@ -401,6 +410,10 @@ function createBot() {
         bot.quit('watchdog_reconnect');
       }
     }, 15000);
+    // Exposed so bot.on('end', ...) below can clear it — this interval closes
+    // over THIS connection's lastPacketAt/bot; left running past reconnect it
+    // fires a stale "no packets" warning a few seconds into the next connection.
+    bot._packetWatchdog = packetWatchdog;
 
     // Failover watchdog (NOX only) — NOX only ever runs Nilo as a fallback
     // when Apollo (the always-on primary, GPU-backed potent model) is
@@ -673,7 +686,7 @@ function createBot() {
         }
         if (lower.match(/^#nilo stay\b/)) {
           if (masterLocked) { bot.chat(`I'm following ${state.behaviorOwner}'s orders right now.`); return; }
-          setBehavior(bot, 'idle', username); bot.chat('Staying put.'); return;
+          state.exploringEnabled = false; setBehavior(bot, 'idle', username); bot.chat('Staying put.'); return;
         }
         if (lower.match(/^#nilo sit\b/)) {
           if (masterLocked) { bot.chat(`I'm following ${state.behaviorOwner}'s orders right now.`); return; }
@@ -854,9 +867,14 @@ function createBot() {
       time:    Date.now(),
     };
     console.error('[NILO] Bot error:', err.message || err.code || JSON.stringify(err));
+    // Full stack — the one-line message above doesn't say which packet/field
+    // threw, so root-causing the recurring "Cannot convert undefined or null
+    // to object" stall requires this on its next occurrence.
+    if (err.stack) console.error('[NILO] Bot error stack:', err.stack);
   });
 
   bot.on('end', () => {
+    if (bot._packetWatchdog) { clearInterval(bot._packetWatchdog); bot._packetWatchdog = null; }
     saveMirrorRecording();
     stopRemoteControl(bot);
     state.activeBotRef = null;

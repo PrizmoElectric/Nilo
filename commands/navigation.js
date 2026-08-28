@@ -4,6 +4,7 @@ const state  = require('../state');
 const { setBehavior } = require('../behavior');
 const { createMovements, startFollow, tryUnstuck } = require('../movement');
 const { startAssist } = require('../combat');
+const { DIG_MODES } = require('../skills/dig-core');
 const { MASTER, getActiveServerName } = require('../config');
 const { cmd } = require('./_util');
 const { getPlayerGazeTarget } = require('../gaze');
@@ -158,10 +159,10 @@ async function handle(bot, lower, raw, username) {
     return true;
   }
 
-  if (IS_STOP_TUNNEL(lower) || (IS_STAY(lower) && state.behaviorMode === 'tunneling')) {
-    if (state.behaviorMode === 'tunneling') {
+  if (IS_STOP_TUNNEL(lower) || (IS_STAY(lower) && DIG_MODES.has(state.behaviorMode))) {
+    if (DIG_MODES.has(state.behaviorMode)) {
       setBehavior(bot, 'idle', MASTER);
-      bot.chat('Stopping tunnel.');
+      bot.chat('Stopping.');
     }
     return true;
   }

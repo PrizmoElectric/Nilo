@@ -1,7 +1,355 @@
 NILO PROJECT — PENDING ITEMS
 ============================
-Last updated: 2026-08-26 (session 41, continued three times)
+Last updated: 2026-08-28 (session 43, continued)
 Architecture reference: agent/map.txt
+
+────────────────────────────────────────────────────────
+SESSION 43 continued — NAMED PROFILES FOR ENCHANTS/EFFECTS (RED TERMINAL)
+────────────────────────────────────────────────────────
+Prompted by the user drawing directly on a RED TERMINAL screenshot: a new
+window should appear on the ENCHANTS and EFFECTS tabs (distinct content per
+tab) letting them save the currently-active toggle set as a named profile,
+then rename/reload/delete it later, persistent across relog AND server
+restart. Confirmed with the user: loading a profile REPLACES the active set
+(not merge on top).
+
+[x] 1. Researched before building — the existing LOADOUTS tab is NOT a
+    named-profile system despite the name (fixed 3-way arrow/shield/sword
+    type switch, no save/rename/delete anywhere); TextFieldWidget has exactly
+    one usable precedent in the whole client mod (TerminalScreen.java) — used
+    as the template for the name-entry field. Popups in this mod always fully
+    swap screens (close() + setScreen(new X())), never composite — followed
+    that convention rather than inventing overlay rendering.
+
+[x] 2. Server (solsai): new ProfileStore.java — generalizes
+    ArrowManifestManager's single-slot Gson/FabricLoader persistence idiom to
+    a named, plural collection (UUID -> profile name -> id-set), one JSON
+    file per player per namespace under
+    configDir/solsai-profiles/<enchant|effect>/<uuid>.json. EnchantTracker
+    and EffectTracker each got a new setActiveSet() bulk-replace method (this
+    is the actual "load profile" mechanism — for EffectTracker specifically,
+    confirmed the existing tick() reconcile loop (diffs active against
+    applied every tick) automatically applies/removes the right status
+    effects once `active` is bulk-replaced, no new tick logic needed) plus
+    5 thin profile methods each (list/save/load/rename/delete) backed by a
+    shared ProfileStore instance.
+
+[x] 3. Server endpoints: /enchant-profile-{list,save,load,rename,delete} and
+    /effect-profile-* (10 total), added via one shared
+    registerProfileEndpoints() helper in ContextMod.java (avoids writing the
+    same 5-endpoint block out twice) — same hand-rolled query-parsing/JSON
+    style as every other endpoint in this file. Save overwrites on a
+    duplicate name (expected "update" behavior); rename rejects onto an
+    already-taken name (won't silently clobber a different profile).
+
+[x] 4. Client (prizmo-system): new ProfileScreen.java, one class serving
+    both tabs via a Kind enum (title/accent/endpoint-prefix/return-tab differ
+    per kind, behavior doesn't) rather than two near-duplicate screens. Name
+    input + Save/Rename button, scrollable profile list, each row: click
+    name = load, [ren] = rename (repopulates the input, Enter/button commits
+    the rename instead of a save), [del] = two-click confirm (no existing
+    modal/dialog pattern anywhere in this mod to reuse, so a second click on
+    the same row within 4s is the guard against a stray misclick). Opened via
+    a new "Profiles" corner button added to both renderEnchants/renderEffects
+    (CommandPanelScreen.java) — closes back to CommandPanelScreen(kind.tabIdx)
+    via a new int-tab constructor overload, so the player lands back on
+    ENCHANTS/EFFECTS instead of resetting to SUMMON.
+
+Built and verified: both projects compile clean on JDK 21 (fixed one
+version-specific bug during the build: this MC version's mouseScrolled is
+the 3-arg overload, not the 4-arg horizontal/vertical split from newer
+versions — caught immediately by the compiler, not a runtime surprise).
+solsai 1.10.15 -> 1.10.16, prizmo-system 0.1.29 -> 0.1.30, both jars built.
+NOT deployed — asked the user directly since neither the server nor the
+client appeared to be running at the time (unlike earlier in the day), and
+they said hold off regardless. Not live-tested. Next session: once deployed,
+run the full verification checklist from the plan file — save/load/rename/
+delete on both tabs independently, confirm ENCHANTS' profiles and EFFECTS'
+profiles don't leak into each other, and confirm profiles survive both a
+relog and a full server restart.
+Prompted by the user reporting Nilo's mining was "pretty dumb" — the tunnel
+command dug the OPPOSITE direction from where the player was looking, there
+was no way to dig a whole room or actively mine for ore, and the RED
+TERMINAL's BOTS tab (screenshot shared) had empty unused space. Researched
+existing mineflayer mining libraries first (mineflayer-collectblock,
+@miner-org/mineflayer-baritone's goal set, appenz/minebot's strip-mining
+design) — nothing fits the current baritone-based pathfinder, so everything
+below is built on core mineflayer APIs (bot.findBlocks/bot.dig/bot.blockAt),
+reusing tunnel.js's existing hazard-handling rather than a new dependency.
+
+[x] 1. Tunnel direction bug — root cause confirmed and fixed. yawToCardinal()
+    (skills/tunnel.js) had its Z-axis mapping backwards relative to
+    mineflayer's real yaw->direction convention (the one gaze.js/
+    commands/misc.js correctly use), AND the call site negated the yaw on
+    top of that — the two errors compounded into an exact 180 degree
+    reversal at all four cardinal directions (verified numerically with a
+    standalone script before and after the fix). Nilo now digs toward
+    MASTER's actual look direction.
+
+[x] 2. Extracted skills/dig-core.js — hazard-safe digging primitives (lava/
+    water sealing, falling sand/gravel handling, torch placement, health-
+    abort, a shared digColumn() for "clear this vertical span") pulled out
+    of tunnel.js so the new room-digging and ore-mining skills below don't
+    each need their own copy. Also centralizes DIG_MODES (tunneling/
+    boxdigging/oremining) as the single "actively digging" set, read by
+    commands/navigation.js so "stop digging"/"stop mining" now interrupts
+    all three, not just the original tunnel.
+
+[x] 3. New skills/roomdig.js — digBox(bot, min, max, opts) clears an
+    arbitrary axis-aligned box, column by column, hazard-safe, with an
+    optional torch cadence and ore-vein chasing. digRoom() is the natural-
+    language wrapper ("dig a room 5x5x3", "hollow out") that computes
+    corners from MASTER's look direction + requested dims. tunnel.js itself
+    is now generalized to accept width/height (default 1x2, i.e. unchanged
+    behavior when unspecified — verified the default case reproduces the
+    original feet+head dig exactly) via the same digColumn() primitive,
+    instead of staying a separate hand-rolled loop.
+
+[x] 4. New ore-ids.js (registry-resolved static vanilla ore list, same
+    precedent as the existing find_valuable_blocks.js) and skills/
+    oremine.js: 6-neighbor BFS vein-follow (findVein/mineVein), a
+    distance-capped scanAndMineVeins() that tunnel.js/roomdig.js can branch
+    into mid-dig (gated by a new persisted state.oreMiningEnabled toggle,
+    off by default — "ore mining on"/"off"), and a standalone "mine for
+    ore" command. Wander is hard-capped at a straight-line distance from
+    wherever the branch started (default 8 blocks), not just a block-count
+    cap, so a snaking vein can't pull Nilo arbitrarily far off the main dig.
+
+[x] 5. movement.js's collectBlock() now checks for a full inventory before
+    digging (skips instead of digging into nowhere) and walks onto the
+    resulting item drop afterward so ore actually ends up in Nilo's
+    inventory instead of just getting broken and left on the ground.
+
+[x] 6. New persisted settings (state.js/persist.js/nilo.js, same pattern as
+    the existing exploringEnabled): oreMiningEnabled, tunnelWidth,
+    tunnelHeight — restored on spawn. Also fixed a latent bug found while
+    wiring this: tunnel.js's completion path called bare clearBehavior()
+    instead of setBehavior(bot,'idle',...), so behaviorMode never actually
+    reset to idle after a tunnel finished and persist.js's RESTORABLE-mode
+    gate never got a chance to flush these settings to disk. All three
+    digging skills now call setBehavior(...,'idle',...) on completion.
+
+[x] 7. RED TERMINAL (prizmo-system) — visual mining area-selection in the
+    BOTS tab, per the user's explicit ask for something better than "turtle
+    bots blindly given coordinates": click "Start Area Select" (closes the
+    terminal so normal mouselook resumes), left-click a block in the world
+    to set vertex 1 (a 1x1x1 box renders immediately), the box then grows
+    live every tick tracking the crosshair (new AttackBlockCallback/
+    UseBlockCallback + a per-tick client.crosshairTarget read — genuinely
+    new raycast usage, nothing in this mod read block hits before, only
+    entity hits) with a floating "N blocks selected" label, right-click
+    locks vertex 2, reopen the terminal to see both corners + count +
+    Send/Cancel. New AreaSelectState.java (static holder, mirrors
+    GhostTracker's pattern) and BotOverlayRenderer.renderAreaSelection/
+    renderAreaSelectHint (same WorldRenderer.drawBox/RenderLayer.LINES
+    pattern the existing bot ESP boxes use) — deliberately NOT gated by
+    Hacker Vision (BotTracker.enabled), since this should be visible
+    whenever a selection is armed regardless of that toggle. "Send to
+    Nilo" reuses the existing /terminal-command queue (SolsaiClient.
+    sendTerminalCommand) with a fixed-syntax "digarea x1 y1 z1 x2 y2 z2
+    [ore]" token — zero new Solsai backend endpoints — parsed by one new
+    anchored regex in commands/activities.js that calls digBox() directly,
+    no direction inference needed since the UI already has exact
+    coordinates. Note for next time this is used: while armed, EVERY
+    left-click in the world is captured as a vertex pick (same property
+    WorldEdit's own wand has) — cancel out of area-select before doing any
+    actual mining/combat.
+
+Built and verified compiling: node --check on every touched/new nilo file,
+full ./gradlew build (not just compileJava) on prizmo-system — both clean.
+NOT deployed and NOT live-tested — no restart of the live bot or live mod
+jars without explicit go-ahead. This session ran concurrently with
+red-terminal-arrow-reorganization actively rewriting large parts of
+CommandPanelScreen.java/ArrowWheelScreen.java in the same working tree;
+confirmed no overlap with the BOTS-tab/tab-dispatch regions before editing
+and re-verified after. Next session: deploy once the user gives the
+go-ahead, then live-test per the checklist — tunnel direction at all four
+cardinals, default 1x2 tunnel behavior unchanged, "dig a room WxLxH", ore
+vein branching + resume, inventory-full handling, settings surviving a
+restart, and the full area-select flow end to end (arm -> vertex 1 -> live
+grow -> lock -> send -> Nilo digs the exact volume).
+
+────────────────────────────────────────────────────────
+SESSION 42 continued — NILO (NODE BOT) MC-CONNECTION STALL DIAGNOSTICS +
+STOP-EXPLORE PERSISTENCE BUG FIX
+────────────────────────────────────────────────────────
+Prompted by two live bug reports while the user was actively playing on NOX:
+"nilo from nox is crashing" (the Minecraft bot kept vanishing for 10-20s at a
+time) and separately "nilo keeps forgetting the commands i set to him, i told
+him to stop exploring and he did, but a session later and he returned to
+explore without i giving the command."
+
+[x] 1. MC-connection-stall investigation. Read live journalctl on NOX during
+    active play (three cycles inside one hour: 20:56:12, 20:57:22, 21:02:18)
+    to rule out guesses rather than assume. Ruled OUT: the NOX-only failover
+    watchdog (os.hostname()==='NOX' block, ~nilo.js:412) self-exiting when
+    Apollo's Nilo becomes reachable — zero [FAILOVER] lines fired; and the
+    unprotected saveConfig() (config.js, hardcoded path that doesn't exist on
+    either machine) reachable from #nilo setfarm/setchest/trust/untrust —
+    Main PID never changed, no stack trace anywhere. CONFIRMED mechanism:
+    bot.on('error', ...) catches "Cannot convert undefined or null to
+    object" (a mineflayer/minecraft-protocol packet-parsing TypeError,
+    plausibly from this heavily-modded Fabric server sending data outside
+    mineflayer's bundled minecraft-data — same class of problem the Solsai
+    registry auto-mapper already solved for unknown blockstates, unconfirmed
+    whether it's the same fix here) -> ~28-30s later a 30s keepalive timeout
+    or EPIPE -> bot.on('end') auto-reconnects after 10s. The Node process
+    itself never crashes and systemd never restarts it — only the MC
+    connection stalls and recovers, which reads to the player as "crashing."
+
+[x] 2. Added full err.stack logging to bot.on('error') (nilo.js ~849) —
+    previously only err.message was printed, which isn't enough to point at
+    the actual throw site/packet. Diagnostics-only, no behavior change.
+    Deploy this and wait for the next natural occurrence, then read NOX's
+    journalctl for the captured stack trace to actually root-cause and fix
+    the underlying packet-parsing bug (not yet done — needs that trace).
+
+[x] 3. Fixed an independently-found bug while in this code: the
+    packet-freeze watchdog's setInterval (nilo.js ~397, inside
+    bot.on('login')) was never cleared by bot.on('end') before the next
+    reconnect's createBot() ran, so the old interval outlived its bot and
+    fired one spurious extra "Packet watchdog: forcing reconnect" log line a
+    few seconds after every real reconnect — pure log noise, but was
+    muddying the exact logs needed to diagnose item 1. Now stored as
+    bot._packetWatchdog and cleared at the top of bot.on('end').
+
+[x] 4. Root-caused the stop-exploring-doesn't-stick bug. Two flags govern
+    this: state.behaviorMode (what Nilo is doing right now) and
+    state.exploringEnabled (the actual gate autonomous wandering checks,
+    monitor.js:187 — exploringEnabled && behaviorMode==='idle' && MASTER
+    within 30 blocks). Found THREE separate places that turn a stop-ish
+    phrase into behavior changes, and only ONE had ever been fixed to clear
+    both flags: commands/navigation.js's IS_STAY/IS_STOP_EXPLORE (already
+    correct, with a comment noting this exact bug was found once before).
+    actions.js's case 'stay'/'stop' (the LLM [ACTION: ...] tag dispatcher —
+    reached by most real conversation, since plain in-game chat and
+    unprefixed Discord messages route through Letta with no hardcoded
+    MASTER "stop exploring" handler at all) and nilo.js's #nilo stay handler
+    for trusted non-MASTER players both only reset behaviorMode, silently
+    leaving exploringEnabled=true. That gets faithfully persisted to
+    persist.json (saveBehavior saves whatever exploringEnabled currently is,
+    right or wrong) and survives any reconnect/restart, then resumes
+    autonomous exploring the instant behaviorMode drifts back to idle and
+    MASTER is back in range — the "a session later" the user described.
+
+[x] 5. Fixed: actions.js's case 'stay'/'stop' and nilo.js's #nilo stay
+    handler (~line 680) now also clear state.exploringEnabled, mirroring
+    the already-proven fix already in commands/navigation.js.
+
+[ ] 6. Noted but NOT fixed this session (flagged as the same inconsistency
+    class, out of the requested scope): 'follow' has the same asymmetry
+    (navigation.js sets exploringEnabled=true, actions.js's case 'follow'
+    doesn't); 'wander' sets it in neither path even though it's conceptually
+    the same as 'explore'. Also: state.internetEnabled,
+    state.autonomousSkillsEnabled, state.cloneModeActive have no
+    persist.json save/load at all — they survive MC reconnects (same
+    process, same in-memory singleton) but would silently reset to
+    state.js's defaults on a full Node process restart, unlike
+    behaviorMode/exploringEnabled/trust (config.json), which do persist.
+
+Built and verified: node -c nilo.js / node -c actions.js both pass clean.
+NOT deployed — Nilo is live on NOX and was being actively played against
+during this whole session; per standing rule, no restart/deploy without
+explicit go-ahead. Next session: once approved, push to NOX; then (a) wait
+for the connection stall to recur naturally and pull the new stack trace
+from journalctl to actually fix item 1's root cause (item 2 only gets you
+the trace, the real fix is still pending), and (b) live-test that "stop
+exploring" (in-game chat, #nilo stay, and Discord) no longer lets autonomous
+wandering resume on its own after a reconnect or a later session.
+
+────────────────────────────────────────────────────────
+SESSION 42 (2026-08-27) — RUNE CIRCLE REWORK (POSITION/PARTICLE FIX), SLIDER
+CONTROLS IN RED TERMINAL, BARRAGE H/V SPACING SPLIT, ARROW/RUNE SETTINGS
+PERSISTENCE
+────────────────────────────────────────────────────────
+Prompted by the user sharing reference art (manga panels of a summoning
+circle) and reporting the existing rune ring was misplaced, "leaking," and
+vague; plus a direct ask for volume-style slider controls and for settings
+to survive restarts ("since we are talking about customization, the mod
+should remember the choices made").
+
+[x] 1. Rune circle repositioned + Aureola removed.
+    "Aureola" (the waist-level ring toggle) removed entirely (user:
+    "unnecessary and kinda ugly") — deleted runeAuraEnabled/setRuneAura/
+    /arrow-set-rune-aura, collapsed ArrowWheelScreen's two-button RUNES row
+    to one full-width "Rune Circle" toggle. The remaining ring moved from
+    in-front-of-face (look-vector-relative, swung with head pitch) to
+    behind the player's back, using the same yaw-only frame
+    barrageWorldPos()/backRingSlotCenter() already use (read those
+    functions rather than reinventing the math) — never reacts to head
+    pitch now, per explicit ask.
+
+[x] 2. Particle switched ENCHANT -> DUST — fixes "leaking/vague" AND adds
+    real color. Root cause of the vague look: ParticleTypes.ENCHANT (the
+    enchant-table sparkle) has built-in vanilla wobble/homing motion — even
+    spawned at an exact ring position every tick, it visibly drifts off
+    that point immediately, which is why the ring never read as crisp.
+    Switched to DustParticleEffect (redstone dust particle) — holds its
+    spawn position exactly, and takes an explicit RGB (gold,
+    Vector3f(1.0,0.82,0.15)) matching the reference art, answering the
+    earlier color question in the same move.
+
+[x] 3. New "RUNE CIRCLE" block in RED TERMINAL (LOADOUTS>Arrow):
+    rotation speed, size, layers (concentric rings, 1-5), distance behind
+    the player — all configurable, all sliders. Backend: 5 new PlayerState
+    fields + 5 new endpoints (/arrow-set-rune-enabled, -rotation-speed,
+    -size, -layers, -distance) replacing the old 2 (spell/aura).
+
+[x] 4. Generic slider widget built for CommandPanelScreen — none existed
+    before this session (this whole screen was buttons-only). Drag-to-set,
+    optional step-snapping; bounds/commit-callback captured once at
+    drag-start (new mouseDragged/mouseReleased overrides) instead of
+    re-derived from layout mid-drag, since a slider's bounds don't move
+    while held even though the rest of this file's click-hit-testing is
+    hand-mirrored against render every time. Used for: Fire Rate + Flight
+    Speed (both NEW to RED TERMINAL — previously only lived in
+    ArrowWheelScreen's wheel), the Rune Circle's 4 knobs, and Barrage
+    Spacing. ArrowWheelScreen's own Slow/Normal/Fast/Extreme preset buttons
+    were deliberately left as buttons — user only asked about "that
+    section" (RED TERMINAL), flagged as an assumption in the session.
+
+[x] 5. Barrage spacing split into independent horizontal/vertical sliders
+    (user: "not only horizontally but also vertically"). Replaced the old
+    4-preset SpreadPreset enum (which bundled behind-distance/horizontal/
+    vertical together) with two continuous PlayerState doubles
+    (barrageSpreadH 0.6-3.5, barrageSpreadV 0.4-2.6); behind-distance is
+    now derived from spreadH via the same ratio (1.25x/2.5x) the old
+    NORMAL/WIDE/EXTREME presets all shared, rather than exposing a third
+    slider nobody asked for. New endpoints /arrow-set-barrage-spread-h/-v
+    replace the old /arrow-set-barrage-spread?preset=.
+
+[x] 6. Arrow/Rune settings now persist — survive BOTH a plain disconnect/
+    relog (ContextMod.java's DISCONNECT handler wipes the in-memory
+    PlayerState every time, confirmed by reading it — this turned out to
+    be true of every state manager in the mod, not just Arrow) AND a full
+    server restart. Scoped to Arrow/Rune only per the user's answer (not
+    Shields/Clones/Gauntlet/Enchants/Effects). One JSON file per player
+    under config/solsai-arrow/<uuid>.json (Gson, FabricLoader.getConfigDir()
+    — both already on the classpath, no new dependency), written by
+    dispatchAndSave() (wraps dispatch(), used by all 17 settings-changing
+    setters — never by conjure/dismiss/tick, which would save on every
+    single arrow) and lazily reloaded via stateFor()'s computeIfAbsent the
+    first time a player's state is touched after rejoining. Bug found and
+    fixed in the same pass: getState() (what /arrow-state — RED TERMINAL's
+    own load call — reads) was checking states.get() directly instead of
+    stateFor(), so a reload wouldn't have shown up in the UI until some
+    unrelated action happened to trigger it first.
+
+Built (solsai 1.10.12 -> 1.10.15, prizmo-system 0.1.27 -> 0.1.29 —
+persistence itself is server-only, no client change needed for item 6).
+Both compile clean on JDK 21. NOT deployed — server (mc-prominence2) and
+client were both live during this session; the live mods folders were
+briefly swapped to the new jars by mistake (a check-then-act command
+sequence ran the swap before its own "is anything running" check was
+actually inspected) and immediately reverted back to what was really live
+(solsai-1.10.13.jar, prizmo-system-0.1.28.jar) before anything could be
+affected — logged as feedback so it doesn't repeat. Not live-tested. Next
+session: deploy 1.10.15/0.1.29 once server+client are stopped or the user
+gives the go-ahead, then verify: ring sits behind the player and ignores
+pitch, particles read as a crisp ring not a smear, all new sliders drag
+smoothly without flooding the server with requests, barrage spread axes
+are independently visible, and settings survive both a relog and a
+restart.
 
 ────────────────────────────────────────────────────────
 SESSION 41 continued — SIX-ITEM BATCH FROM THE RAW BRAINSTORM APPENDED TO

@@ -3,7 +3,7 @@
 const state  = require('./state');
 const { saveBehavior } = require('./persist');
 
-// mode: idle | follow | wander | sit | attack | assist | guard | shield | defensive | passive | fishing | bow | building | dance | tunneling
+// mode: idle | follow | wander | sit | attack | assist | guard | shield | defensive | passive | fishing | bow | building | dance | tunneling | boxdigging | oremining
 
 function clearBehavior(bot) {
   if (state.behaviorInterval) {

@@ -7,6 +7,9 @@ const state = {
   proximityInterval:     null,
   autonomousInterval:    null,
   exploringEnabled:      true,
+  oreMiningEnabled:      false, // gate: tunnel/roomdig branch off to mine ore veins when true (default off)
+  tunnelWidth:           1,     // last-used tunnel width, restored on spawn
+  tunnelHeight:          2,     // last-used tunnel height, restored on spawn
   isLooting:             false,
   manualInteractLock:    false, // set by manual commands — autonomous behavior won't reset isLooting while this is true
   isMining:              false,

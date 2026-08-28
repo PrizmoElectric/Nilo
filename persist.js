@@ -15,6 +15,9 @@ function saveBehavior(mode, owner) {
       mode,
       owner: owner || null,
       exploringEnabled: state.exploringEnabled,
+      oreMiningEnabled: state.oreMiningEnabled,
+      tunnelWidth:      state.tunnelWidth,
+      tunnelHeight:     state.tunnelHeight,
     }));
   } catch (e) {
     console.error('[PERSIST] save failed:', e.message);

@@ -2,8 +2,10 @@
 // Description: scan nearby chunks for diamond ore, iron ore, gold ore and report locations
 // Handcrafted: true
 
+const { ORE_NAMES } = require('../ore-ids');
+
 async function niloSkill(bot) {
-  const targets = ['diamond_ore', 'iron_ore', 'gold_ore', 'ancient_debris', 'emerald_ore']
+  const targets = ORE_NAMES
     .map(n => bot.registry.blocksByName[n]?.id)
     .filter(Boolean);
 

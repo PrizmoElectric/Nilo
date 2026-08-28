@@ -310,18 +310,42 @@ function installDoorOpener(bot) {
 // neither of which pathfinder-compat.js implements — it throws immediately
 // against the new engine. Same walk-there-then-dig pattern "mine this"
 // (commands/activities.js) already uses successfully.
+// Returns true if the block was mined (and an attempt was made to collect its
+// drop), false if skipped (full inventory) or the block was already gone.
 async function collectBlock(bot, block) {
+  if (bot.inventory.emptySlotCount() === 0) {
+    console.log('[MOVEMENT] collectBlock skipped — inventory full');
+    return false;
+  }
+
   const p = block.position;
   bot.pathfinder.setMovements(createMovements(bot));
   await bot.pathfinder.goto(new GoalNear(p.x, p.y, p.z, 2));
 
   const freshBlock = bot.blockAt(p);
-  if (!freshBlock || freshBlock.name === 'air') return;
+  if (!freshBlock || freshBlock.name === 'air') return false;
 
   if (bot.tool?.equipForBlock) {
     try { await bot.tool.equipForBlock(freshBlock); } catch (_) {}
   }
   await bot.dig(freshBlock, true);
+
+  // Walk onto the dropped item so mineflayer's own pickup-on-collision grabs
+  // it — drop entities take a tick or two to spawn after the dig resolves.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await new Promise(r => setTimeout(r, 150));
+    const drop = Object.values(bot.entities).find(e =>
+      e.name === 'item' && e.position.distanceTo(p) < 3
+    );
+    if (drop) {
+      try {
+        await bot.pathfinder.goto(new GoalNear(drop.position.x, drop.position.y, drop.position.z, 1));
+      } catch (_) {}
+      break;
+    }
+  }
+
+  return true;
 }
 
 // ── Follow ────────────────────────────────────────────────────────────────────

@@ -31,6 +31,12 @@ function dispatchAction(bot, action, username) {
       break;
     case 'stay':
     case 'stop':
+      // Also suppress autonomous exploration, not just the current action —
+      // otherwise monitor.js's idle+proximity gate silently resumes wandering
+      // once behaviorMode drifts back to 'idle' (same fix already applied in
+      // commands/navigation.js's IS_STAY/IS_STOP_EXPLORE; this dispatch path
+      // handles LLM-tagged stop/stay and was missing it).
+      state.exploringEnabled = false;
       setBehavior(bot, 'idle', username);
       break;
     case 'sit':

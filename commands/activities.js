@@ -1,9 +1,12 @@
 const { collectGrave, startFishing, runFarm, buildSimpleHouse, startDance, sleepInBed, writeSign } = require('../activities');
 const { startTunnel } = require('../skills/tunnel');
+const { digBox, digRoom } = require('../skills/roomdig');
+const { mineNearbyOre } = require('../skills/oremine');
 const { cmd } = require('./_util');
 const { goals: { GoalNear } } = require('../pathfinder-compat');
 const { createMovements } = require('../movement');
 const { getPlayerGazeTarget } = require('../gaze');
+const Vec3 = require('vec3');
 const state = require('../state');
 
 const IS_TUNNEL = cmd([
@@ -11,6 +14,51 @@ const IS_TUNNEL = cmd([
   /\bbore (a )?tunnel\b/, /\bdig me a tunnel\b/, /\bstart (digging|mining|tunneling)\b/,
   /\bescava(r|ção)?\b/, /\btunela\b/, /\bcava (um )?túnel\b/,
 ]);
+const IS_DIG_ROOM = cmd([
+  /\bdig (a |me a )?(room|box|chamber)\b/, /\bhollow out\b/,
+]);
+const IS_MINE_ORE = cmd([
+  /\bmine (for )?ore\b/, /\bfind and mine ore\b/, /\bmine nearby ore\b/,
+]);
+const IS_ORE_TOGGLE = /\bore mining (on|off)\b/;
+// Fixed-syntax token from the RED TERMINAL's area-selection tool — exact
+// coordinates, not natural language, so this is fully anchored and parsed by
+// a narrow regex rather than the loose keyword matchers above.
+const IS_DIGAREA = /^digarea\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)(\s+ore)?$/i;
+
+// "dig a tunnel 3 wide 4 tall 20 long" — pull out keyworded width/height
+// first and strip them, so the plain bare-number length match below doesn't
+// grab the wrong number.
+function parseTunnelDims(raw) {
+  let s = raw;
+  let width, height;
+  const wMatch = s.match(/(\d+)\s*wide/i);
+  if (wMatch) { width = parseInt(wMatch[1], 10); s = s.replace(wMatch[0], ''); }
+  const hMatch = s.match(/(\d+)\s*(tall|high)/i);
+  if (hMatch) { height = parseInt(hMatch[1], 10); s = s.replace(hMatch[0], ''); }
+  const lenMatch = s.match(/(\d+)/);
+  const length = lenMatch ? Math.min(parseInt(lenMatch[1], 10), 512) : 32;
+  return { length, width, height };
+}
+
+function parseRoomDims(raw) {
+  const compact = raw.match(/(\d+)\s*x\s*(\d+)\s*x\s*(\d+)/i);
+  if (compact) {
+    return {
+      width:  parseInt(compact[1], 10),
+      length: parseInt(compact[2], 10),
+      height: parseInt(compact[3], 10),
+    };
+  }
+  const dims = {};
+  const wMatch = raw.match(/(\d+)\s*wide/i);
+  if (wMatch) dims.width = parseInt(wMatch[1], 10);
+  const lMatch = raw.match(/(\d+)\s*long/i);
+  if (lMatch) dims.length = parseInt(lMatch[1], 10);
+  const hMatch = raw.match(/(\d+)\s*(tall|high)/i);
+  if (hMatch) dims.height = parseInt(hMatch[1], 10);
+  return dims;
+}
 const IS_FISH = cmd([
   /\bfish\b/, /\bgo fish(ing)?\b/, /\bstart fish(ing)?\b/, /\bcast (the )?line\b/,
   /\bpesca\b/, /\bvai pescar\b/, /\bcome[cç]a a pescar\b/,
@@ -66,10 +114,43 @@ async function handle(bot, lower, raw) {
     return true;
   }
 
+  // Exact-coordinate area from the RED TERMINAL's visual selection tool —
+  // check before the loose matchers below since coordinates need no inference.
+  const digareaMatch = lower.match(IS_DIGAREA);
+  if (digareaMatch) {
+    const [x1, y1, z1, x2, y2, z2] = digareaMatch.slice(1, 7).map(n => parseInt(n, 10));
+    const chaseOre = !!digareaMatch[7];
+    digBox(bot, new Vec3(x1, y1, z1), new Vec3(x2, y2, z2), { chaseOre })
+      .catch(err => console.error('[NILO] Digarea error:', err.message));
+    return true;
+  }
+
   if (IS_TUNNEL(lower)) {
-    const lenMatch = lower.match(/(\d+)/);
-    const length   = lenMatch ? Math.min(parseInt(lenMatch[1]), 512) : 32;
-    startTunnel(bot, length).catch(err => console.error('[NILO] Tunnel error:', err.message));
+    const { length, width, height } = parseTunnelDims(lower);
+    if (width  !== undefined) state.tunnelWidth  = width;
+    if (height !== undefined) state.tunnelHeight = height;
+    startTunnel(bot, length, {
+      width, height, chaseOre: state.oreMiningEnabled,
+    }).catch(err => console.error('[NILO] Tunnel error:', err.message));
+    return true;
+  }
+
+  if (IS_DIG_ROOM(lower)) {
+    const dims = parseRoomDims(lower);
+    digRoom(bot, dims, { chaseOre: state.oreMiningEnabled })
+      .catch(err => console.error('[NILO] Room dig error:', err.message));
+    return true;
+  }
+
+  if (IS_MINE_ORE(lower)) {
+    mineNearbyOre(bot).catch(err => console.error('[NILO] Ore mine error:', err.message));
+    return true;
+  }
+
+  const oreToggleMatch = lower.match(IS_ORE_TOGGLE);
+  if (oreToggleMatch) {
+    state.oreMiningEnabled = oreToggleMatch[1] === 'on';
+    bot.chat(`Ore mining ${state.oreMiningEnabled ? 'on' : 'off'}.`);
     return true;
   }
 
