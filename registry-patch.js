@@ -13,12 +13,14 @@
 const fs   = require('fs');
 const path = require('path');
 const db   = require('./db');
+const { getServerConfig } = require('./config');
 
 const UNCERTAIN_LOG = path.join(__dirname, 'modded-blocks-uncertain.log');
 
 // ── In-memory caches ──────────────────────────────────────────────────────────
 
 let moddedBlocks    = [];       // [{name, blockId}] sorted by blockId asc (registration order)
+let moddedBlockById = {};       // blockId → name — accumulator moddedBlocks is derived from (see custom_payload handler)
 let discovered      = new Set(); // state IDs seen in chunk palettes
 let resolved        = {};        // stateId → {name, confidence}
 let manualOverrides = {};        // stateId → name
@@ -239,6 +241,43 @@ function logUncertain(entries) {
   try { fs.appendFileSync(UNCERTAIN_LOG, lines.join('\n') + '\n', 'utf8'); } catch (_) {}
 }
 
+// ── Registry-sync count history — log-only sanity check ──────────────────────
+// Defense-in-depth for the modded-block count the sync ends up with, on top
+// of the merge-not-replace fix above. Compares against THIS server's own
+// recent history (not a fixed magic number), so ordinary modpack
+// growth/shrinkage over time never trips it. Never blocks or reverts
+// anything on its own — a wrong guess here can only ever add a log line,
+// never corrupt behavior, which is the only way to add automatic detection
+// with zero false-alarm risk.
+const REGISTRY_SYNC_HISTORY_PATH = path.join(__dirname, 'nilo-assets', 'registry-sync-history.json');
+const REGISTRY_SYNC_HISTORY_LEN  = 5;
+
+function checkRegistrySyncHistory(serverHost, count) {
+  let history = {};
+  try {
+    history = JSON.parse(fs.readFileSync(REGISTRY_SYNC_HISTORY_PATH, 'utf8'));
+  } catch (_) { /* first run or unreadable — start fresh */ }
+
+  const past = Array.isArray(history[serverHost]) ? history[serverHost] : [];
+  if (past.length >= 2) {
+    const avg = past.reduce((a, b) => a + b, 0) / past.length;
+    if (count < avg * 0.5) {
+      console.warn(
+        `[REGISTRY] Modded block count (${count}) is less than half this server's recent ` +
+        `average (${avg.toFixed(0)}, from [${past.join(', ')}]) — possible incomplete/corrupted ` +
+        `registry sync. Not auto-fixing anything; just flagging for a look.`
+      );
+    }
+  }
+
+  const updated = [...past, count].slice(-REGISTRY_SYNC_HISTORY_LEN);
+  history[serverHost] = updated;
+  try {
+    fs.mkdirSync(path.dirname(REGISTRY_SYNC_HISTORY_PATH), { recursive: true });
+    fs.writeFileSync(REGISTRY_SYNC_HISTORY_PATH, JSON.stringify(history, null, 2));
+  } catch (_) { /* best-effort — never let this block startup */ }
+}
+
 // ── VarInt / String reader+writer ────────────────────────────────────────────
 
 function writeVarInt(value) {
@@ -405,6 +444,14 @@ function _tryParseRegistries(buf, startOffset) {
       }
       registries[regName.value] = entries;
     }
+    // A correct, correctly-aligned parse must consume the buffer exactly —
+    // a genuinely misaligned offset can still avoid throwing (VarInts and
+    // length-prefixed strings can accidentally "parse" from wrong bytes)
+    // while producing garbage, e.g. block names mashed together from
+    // adjacent unrelated entries. Requiring exact consumption is a hard
+    // protocol invariant, not a heuristic, so it can't reject genuinely
+    // valid data.
+    if (offset !== buf.length) return null;
     return registries;
   } catch (_) {
     return null;
@@ -842,6 +889,17 @@ function installRegistryPatch(bot) {
   loadAllEntitiesCache();
   loadPassableBlocksCache();
 
+  // Fresh per connection — the Fabric registry sync can arrive split across
+  // multiple custom_payload packets on large modpacks (confirmed upstream:
+  // fabric-registry-sync-v0 splits once a registry exceeds one vanilla
+  // packet's size). moddedBlocks/moddedItemById now accumulate across every
+  // packet on THIS connection (see the custom_payload handler below), so
+  // they need to start empty here rather than carrying over stale data from
+  // a previous connection/server.
+  moddedBlocks = [];
+  moddedBlockById = {};
+  moddedItemById = {};
+
   // Fabric registry sync (play-phase) — catches servers that do send block registry
   bot._client.on('custom_payload', (packet) => {
     if (!SYNC_CHANNELS.some(ch => packet.channel === ch)) return;
@@ -850,12 +908,24 @@ function installRegistryPatch(bot) {
     console.log(`[REGISTRY] Sync packet on ${packet.channel} (${data.length} bytes)`);
     const registries = parseFabricRegistrySync(data);
     const blockKey   = Object.keys(registries).find(k => k.includes('block'));
-    if (!blockKey) return;
-    moddedBlocks = Object.entries(registries[blockKey])
-      .filter(([name]) => !name.startsWith('minecraft:'))
-      .map(([name, blockId]) => ({ name, blockId }))
+    if (!blockKey) return; // rejected/empty parse — leave moddedBlocks/moddedBlockById untouched
+    // Merge into the running accumulator instead of replacing — a large
+    // registry sync can arrive split across multiple custom_payload packets
+    // (confirmed upstream: fabric-registry-sync-v0 splits once a registry
+    // exceeds one vanilla packet's size), so each packet may only cover a
+    // slice of the full modded block list. Replacing wholesale on every
+    // packet meant only the LAST fragment ever survived.
+    let newInThisPacket = 0;
+    for (const [name, blockId] of Object.entries(registries[blockKey])) {
+      if (name.startsWith('minecraft:')) continue;
+      if (!(blockId in moddedBlockById)) newInThisPacket++;
+      moddedBlockById[blockId] = name;
+    }
+    moddedBlocks = Object.entries(moddedBlockById)
+      .map(([blockId, name]) => ({ name, blockId: Number(blockId) }))
       .sort((a, b) => a.blockId - b.blockId);
-    console.log(`[REGISTRY] Captured ${moddedBlocks.length} modded block names from ${blockKey}`);
+    console.log(`[REGISTRY] Captured ${moddedBlocks.length} modded block names total ` +
+      `(+${newInThisPacket} new from this ${blockKey} packet)`);
     // Also capture item registry if present
     const itemKey = Object.keys(registries).find(k => k.includes('item'));
     if (itemKey) {
@@ -879,6 +949,7 @@ function installRegistryPatch(bot) {
       vanillaMax = Math.max(...Object.keys(bot.registry.blocksByStateId).map(Number));
     }
     console.log(`[REGISTRY] Vanilla ceiling: stateId ${vanillaMax} | tracking ${moddedBlocks.length} modded blocks`);
+    try { checkRegistrySyncHistory(getServerConfig().host, moddedBlocks.length); } catch (_) {}
 
     if (Object.keys(manualOverrides).length || Object.keys(resolved).length) {
       patchRegistryFromResolved(bot);

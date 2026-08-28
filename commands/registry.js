@@ -251,6 +251,14 @@ async function handle(bot, lower, raw, username) {
   }
 
   // ── conversational block remapping: "pumpkin_stem is stone_bricks" ──────────
+  // Scoped to the block the player is currently looking at when it matches
+  // `source` — only that one stateId gets remapped. Without this, a single
+  // "X is Y" correction remapped EVERY stateId sharing name X anywhere
+  // (getStateIdsByName walks the block's whole minStateId..maxStateId range,
+  // vanilla included), silently corrupting every other correctly-known block
+  // of that type in the world alongside the one the player meant to fix.
+  // Falls back to the old broad-rename behavior when nothing matching is in
+  // view (e.g. a purely conversational correction with no block in frame).
   {
     const m = lower.match(IS_BLOCK_ALIAS);
     if (m) {
@@ -258,6 +266,15 @@ async function handle(bot, lower, raw, username) {
       const IGNORE = new Set(['this', 'that', 'it', 'nilo', 'he', 'she', 'a', 'the', 'here', 'there',
         'solid', 'passable', 'walkable', 'hostile', 'friendly', 'passive', 'safe', 'transparent', 'opaque']);
       if (!IGNORE.has(source) && !IGNORE.has(target)) {
+        const { block: gazedBlock } = getPlayerGazeTarget(bot);
+        const gazedSid = gazedBlock?.stateId ?? (gazedBlock ? bot.world.getBlockStateId(gazedBlock.position) : null);
+        if (gazedBlock && gazedBlock.name === source && gazedSid != null) {
+          setManualOverride(bot, gazedSid, target);
+          stmtLearn.run('block_alias', source, target, username || null);
+          bot.chat(`Got it — the ${source} I'm looking at (stateId ${gazedSid}) → ${target}.`);
+          return true;
+        }
+
         const ids = getStateIdsByName(bot, source);
         if (ids.length) {
           for (const id of ids) setManualOverride(bot, id, target);
