@@ -65,6 +65,36 @@ function buildOpenableIds(bot) {
   return ids;
 }
 
+// LADDER_KEYWORDS — block-name substrings that identify climbable blocks.
+// Baritone's own default climbableBlocks list (["vine","ladder","scaffolding"])
+// only matches those exact vanilla names, so any modded/reskinned ladder-
+// equivalent silently falls outside pathfinding entirely. Same two-pass
+// registry scan as buildOpenableIds, feeding AshFinder's climbableBlocks
+// instead of interactableBlocks.
+const LADDER_KEYWORDS = ['ladder', 'vine', 'scaffolding'];
+
+function buildClimbableIds(bot) {
+  const ids = new Set();
+
+  const entries = Array.isArray(bot.registry.blocks)
+    ? bot.registry.blocks
+    : Object.values(bot.registry.blocks || {});
+
+  for (const block of entries) {
+    if (!block || !block.name) continue;
+    const n = block.name.toLowerCase();
+    if (LADDER_KEYWORDS.some(k => n.includes(k))) ids.add(block.id);
+  }
+
+  for (const block of Object.values(bot.registry.blocksByName || {})) {
+    if (!block || !block.name || ids.has(block.id)) continue;
+    const n = block.name.toLowerCase();
+    if (LADDER_KEYWORDS.some(k => n.includes(k))) ids.add(block.id);
+  }
+
+  return ids;
+}
+
 // Substrings that identify blocks which should NEVER be in the fences set —
 // they're full 1×1×1 blocks whose minStateId shape is misleadingly > 1 block
 // (e.g. a decorative top, an arm in the default wall state, etc.).
@@ -91,6 +121,10 @@ function createMovements(bot, opts = {}) {
   // Populate openable with all door-like blocks the bot can interact with.
   // bot._openableIds is built at spawn and includes modded doors via state inspection.
   for (const id of (bot._openableIds || [])) movements.openable.add(id);
+
+  // Populate climbable with all ladder/vine/scaffolding-like blocks.
+  // bot._climbableIds is built at spawn (mirrors _openableIds).
+  for (const id of (bot._climbableIds || [])) movements.climbable.add(id);
 
   // ── Fences set cleanup ────────────────────────────────────────────────────
   // The pathfinder builds `fences` by checking each block's minStateId shape.
@@ -487,7 +521,7 @@ function installLavaEscapeMonitor(bot) {
 }
 
 module.exports = {
-  buildOpenableIds, createMovements, installDoorOpener,
+  buildOpenableIds, buildClimbableIds, createMovements, installDoorOpener,
   startFollow, tryUnstuck, applyServerBlockOverrides,
   installLavaEscapeMonitor, collectBlock,
 };

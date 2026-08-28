@@ -18,7 +18,7 @@ const armorManager  = require('mineflayer-armor-manager');
 
 const { installLoginHandshake } = require('./registry-patch');
 const { installEasyAuth } = require('./easyauth');
-const { buildOpenableIds, createMovements, installDoorOpener, applyServerBlockOverrides } = require('./movement');
+const { buildOpenableIds, buildClimbableIds, createMovements, installDoorOpener, applyServerBlockOverrides } = require('./movement');
 const { installFreyrListeners, findFreyrEntity, summonFreyr, returnFreyr, hasFreyrItem } = require('./freyr');
 const { isHostileMob, equipBestMeleeWeapon } = require('./combat');
 const { getServerConfig, getSolsaiBase, BOT_USERNAME } = require('./config');
@@ -147,6 +147,7 @@ function spawnClone(index) {
     // cheap (registry scan + a physicsTick listener), safe to run ×20.
     applyServerBlockOverrides(bot);
     bot._openableIds = buildOpenableIds(bot);
+    bot._climbableIds = buildClimbableIds(bot);
     bot.pathfinder.setMovements(createMovements(bot));
     installDoorOpener(bot);
     teleportNearMaster(bot);

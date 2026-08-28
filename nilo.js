@@ -40,7 +40,7 @@ const { detectLanguage }   = require('./lang');
 const { queryLetta, parseAction, chatLong } = require('./letta');
 const { getInventorySummary }    = require('./items');
 const { setBehavior, clearBehavior } = require('./behavior');
-const { buildOpenableIds, createMovements, installDoorOpener, tryUnstuck, applyServerBlockOverrides, installLavaEscapeMonitor } = require('./movement');
+const { buildOpenableIds, buildClimbableIds, createMovements, installDoorOpener, tryUnstuck, applyServerBlockOverrides, installLavaEscapeMonitor } = require('./movement');
 const { equipShield, equipBestMeleeWeapon, equipAllArmor } = require('./combat');
 const { collectGrave, makeIsGrave, graveGridScan, runFarm, writeSign, wrapSignText } = require('./activities');
 const { installEasyAuth } = require('./easyauth');
@@ -167,6 +167,7 @@ function createBot() {
     // Door IDs are built after spawn (not login) so the server's modded block
     // registry is fully populated before we scan it.
     bot._openableIds = new Set();
+    bot._climbableIds = new Set();
 
     // Give the pathfinder more time to solve complex modded terrain.
     bot.pathfinder.thinkingTimeout = 5000;
@@ -206,8 +207,11 @@ function createBot() {
       bot._openableIds = buildOpenableIds(bot);
       console.log(`[NILO] Openable blocks cached: ${bot._openableIds.size}`);
 
+      bot._climbableIds = buildClimbableIds(bot);
+      console.log(`[NILO] Climbable blocks cached: ${bot._climbableIds.size}`);
+
       // registry-patch fires resolveMapping 3 s after chunk discovery; refresh at 5 s so
-      // newly resolved modded doors (not yet in blocksByName at spawn) get added too.
+      // newly resolved modded doors/ladders (not yet in blocksByName at spawn) get added too.
       setTimeout(() => {
         const fresh = buildOpenableIds(bot);
         let added = 0;
@@ -219,6 +223,17 @@ function createBot() {
           }
         }
         if (added > 0) console.log(`[NILO] Openable blocks refreshed: +${added} (total ${bot._openableIds.size})`);
+
+        const freshClimbable = buildClimbableIds(bot);
+        let addedClimbable = 0;
+        for (const id of freshClimbable) {
+          if (!bot._climbableIds.has(id)) {
+            bot._climbableIds.add(id);
+            if (bot.pathfinder?.movements?.climbable) bot.pathfinder.movements.climbable.add(id);
+            addedClimbable++;
+          }
+        }
+        if (addedClimbable > 0) console.log(`[NILO] Climbable blocks refreshed: +${addedClimbable} (total ${bot._climbableIds.size})`);
       }, 5000);
     });
 

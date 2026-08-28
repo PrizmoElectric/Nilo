@@ -95,6 +95,7 @@ class Movements {
     this.fences = new Set();
     this.openable = makeIdNameSyncSet(bot, () => bot.ashfinder?.config.interactableBlocks);
     this.blocksToAvoid = makeIdNameSyncSet(bot, () => bot.ashfinder?.config.blocksToStayAway);
+    this.climbable = makeIdNameSyncSet(bot, () => bot.ashfinder?.config.climbableBlocks);
   }
 }
 
