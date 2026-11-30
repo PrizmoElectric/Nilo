@@ -1,7 +1,154 @@
 NILO PROJECT — PENDING ITEMS
 ============================
-Last updated: 2026-08-28 (session 43, continued)
+Last updated: 2026-08-28 (session 44)
 Architecture reference: agent/map.txt
+
+────────────────────────────────────────────────────────
+SESSION 44 (2026-08-28, same day, continued) — PER-ABILITY LEVELING SYSTEM,
+SHIELD PUSH/CENTERING REWORK, RED TERMINAL STATUS BAR + HOSTILE DETECTION
+────────────────────────────────────────────────────────
+Started with three small follow-ups, then a large planned feature set.
+
+[x] 0a. RED TERMINAL Profiles: added an "add" button next to "load" for
+    enchant/effect profiles — unions the profile into the current active set
+    instead of replacing it. New EnchantTracker/EffectTracker.addProfile()
+    + /enchant-profile-add, /effect-profile-add endpoints; ProfileScreen.java
+    gained a 3rd per-row mini-button (add/ren/del).
+
+[x] 0b. Auto Summon toggle: BARRAGE/CIRCLES used to always auto-conjure
+    regardless of fire mode ("keeps auto summoning when it's not MG") —
+    decoupled into its own RED TERMINAL toggle in the Formation tab
+    (default ON, matches old behavior). New ArrowManifestManager.
+    autoSummonEnabled (persisted) + /arrow-set-auto-summon endpoint.
+
+[x] 0c. Bugfix: the new base-value boxes (fire rate/flight speed typed
+    input, added last session) were unclickable — renderSliderWithBase()
+    draws the box at barY = y+10, but focusNumberBox()'s mouseClicked
+    hit-test used y directly, a 10px mismatch. Fixed to match trySliderClick's
+    own barY = y+10 convention.
+
+[x] 0d. agent/ cleanup: removed blockresolver.js (stale unused duplicate of
+    the real root blockresolver.js), SESSION_RESUME.txt (frozen at session
+    17 while the project moved on to 43+), Tip.txt (pre-registry-patch.js
+    scratch notes, fully superseded), and an untracked CHECKLIST.txt.bak.
+    map.txt intentionally left alone — stale (predates the baritone
+    pathfinder swap) but substantive enough to flag for an update rather
+    than delete; not done this session.
+
+Main feature, planned via full plan-mode workflow (2 rounds of
+AskUserQuestion) after the user asked for a leveling system "so I'm not too
+strong at the start" plus a cluster of related asks in one message: shield
+push realism, enchant level-gating, a RED TERMINAL status bar, and a
+hostile-entity HUD detector. See the approved plan (superseded now, plan
+files aren't kept long-term) for full reasoning; summary of what shipped:
+
+[x] 1. Bugfix: prizmo-system's ability keybinds (shield/clone/arrow
+    summon-dismiss-etc, ~11 keys) fired even when the mod's master
+    "activated" toggle (BotTracker.enabled) was off — only skillWheelKey/
+    ghostRecallKey had the guard, the big shared `if (client.player !=
+    null)` block in HudLinkClient.java never checked it. Added
+    `BotTracker.enabled &&` to that block's condition.
+
+[x] 2. Shield "following" position (FOCUS mode + single-shield dome) sat
+    exactly on the crosshair, fully covering it. Added a small downward
+    offset (FOCUS_BELOW_CROSSHAIR = 0.25 blocks, camera-relative not world
+    -Y) across all three positioning paths in ShieldManifestManager.
+
+[x] 3. Shield mob-push reworked — root cause of "flings a mob very far"
+    when shields cluster: the push loop ran once PER SHIELD, additively
+    stacking PUSH_FORCE on any mob near several shields at once. Fixed by
+    collecting triggered mobs into a dedup'd set (still per-shield PROXIMITY
+    for triggering, per the user's ask) and applying the push exactly once
+    per mob, direction always `mob - playerCentre` (never per-shield
+    position) — structurally guarantees a trapped mob can never be pushed
+    further inward, and kills the stacking bug at the same time.
+
+[x] 4. New AbilityLevelManager.java — per-player, per-ability (ARROW/
+    SHIELD/GAUNTLET/CLONE) XP + level, persisted like ProfileStore's idiom.
+    MAX_LEVEL_PER_ABILITY=25 (combined level tops out at 100), USAGE_XP=1
+    per real action (arrow release, shield hit blocked, clone swing,
+    gauntlet summon), KILL_XP=20 on a hostile kill attributed to that
+    ability. Kill attribution via a new ServerLivingEntityEvents.AFTER_DEATH
+    hook + an attribute(entityUuid, owner, ability) registry each Manager
+    populates when it creates its damage-dealing entity (arrow — already
+    tagged via ORPHAN_TAG; Gauntlet's summoned boss mob; Clone's
+    FakePlayerEntity). Shield never earns kill XP (it doesn't deal damage,
+    by design). Power scaling: Arrow's MAX_ARROWS/CIRCLE_MAX_ARROWS interp
+    from a weak floor up to today's exact existing constants (so max level
+    matches current power exactly); Shield's count had NO existing cap at
+    all, so a new ceiling (12) was picked; Clone is structurally 1-per-
+    player (can't scale count), scaled CLONE_DAMAGE instead; Gauntlet has
+    no per-mod damage stat, scaled its EntityAttributes.GENERIC_MAX_HEALTH
+    instead. New /ability-level-state endpoint.
+
+[x] 5. Enchant level picker — EnchantTracker's `active` changed from
+    Set<Identifier> to Map<Identifier,Integer> (chosen level). Max pickable
+    level per enchant = combined ability level (sum of the 4 above, 0-100)
+    mapped proportionally onto the enchant's real registry max (confirmed
+    Registries.ENCHANTMENT.get(id).getMaxLevel() already reflects this
+    modpack's extended levels dynamically, e.g. Sharpness past vanilla V —
+    no special-casing needed). Server clamps regardless of client input.
+    RED TERMINAL: active+multi-level enchant rows show a click-to-cycle
+    "N/max" control instead of a separate button widget — functionally
+    equivalent to what was asked but worth knowing it's not literally a
+    button. Explicitly NOT applied to status effects (user's call — "potion
+    effects are actually very complex").
+
+[x] 6. RED TERMINAL status bar — new always-visible strip (grew PANEL_H by
+    STATUS_H=30) between the title bar and tab content. 4 small mini
+    "level" bars (Arrow/Shield/Gauntlet/Clone, red/black/gold, fill toward
+    next level) + a text line: combined level, health/maxHealth (raw, never
+    hardcoded — this modpack's health can exceed vanilla's 20 cap),
+    hunger/saturation (precise numbers), kills, deaths, days-without-sleep.
+    Kills/deaths/days-since-rest read vanilla's own Stats.MOB_KILLS/DEATHS/
+    TIME_SINCE_REST via getStatHandler() — confirmed this compiles/exists
+    on this MC version, no custom tracking needed. New /player-status
+    endpoint. Known simplification: 4 small bars with inline text labels,
+    not a close visual replica of vanilla's actual XP-bar shape/big
+    floating level number — the palette and fill-toward-next-level
+    semantics match, the specific look doesn't closely mimic vanilla.
+
+[x] 7. Hostile-entity HUD detection — new HostileTracker.java (client,
+    mirrors BotTracker's enabled-flag shape) + BotOverlayRenderer.
+    renderHostiles() (world-space wireframe box + floating distance label
+    per nearby Monster, mirroring Hacker Vision's visual language). Toggle
+    lives in RED TERMINAL's BOTS tab (unlike Hacker Vision, which stays
+    Alt+C keybind-only), per the user's explicit ask. KNOWN GAP, found
+    during a self-audit after the user asked me to check for dropped
+    details: the plan called for this to also mirror Hacker Vision's
+    screen-space HUD panel (bracketed name/HP/mode info + targeting
+    triangle for whichever hostile is currently looked at) — only the
+    world-space box+label got built. Confirmed real gap, not yet fixed —
+    next session if wanted.
+
+[x] 8. Follow-up after live user testing revealed the shield sits
+    consistently right of the crosshair (a separate, pre-existing bug from
+    #2 above — confirmed via two calibration questions that it's screen-
+    relative regardless of world facing, and it visibly differs shield-to-
+    shield in multi-shield layouts, both consistent with the shield ITEM
+    MODEL's own render pivot not being laterally centered, not a code bug
+    in the position math itself, which was proven symmetric). Since this
+    can't be diagnosed or corrected from code alone (no way to see the
+    actual render), added a live-tunable "Lateral calibration" slider
+    (-1.0..1.0, default 0, NOT persisted — resets on restart, this is a
+    calibration tool not a taste setting) to RED TERMINAL's Shield section.
+    ShieldManifestManager.visualOffset()/getLateralNudge()/setLateralNudge()
+    + /shield-set-lateral-nudge endpoint. Once the user finds the right
+    value in-game, it should be baked in as a new fixed default constant
+    (same as FOCUS_BELOW_CROSSHAIR) rather than left as a tunable forever.
+
+Built and verified: both projects compile clean (./gradlew build -x test)
+after every part, re-verified with a full clean rebuild at the end.
+solsai 1.10.16 -> 1.10.19, prizmo-system 0.1.30 -> 0.1.34 (4 build cycles
+across this session's sub-tasks). NOT deployed anywhere, NOT committed to
+git yet, NOT live-tested — jars sit in each repo's build/libs/ only.
+Next session: deploy + commit once asked; live-test the full checklist
+(keybind gating on/off, shield offset in all 3 paths + lateral-nudge
+slider actually centering it, cluster-push no longer flinging mobs, fresh
+character shows weak caps that grow with kills, enchant picker respects
+combined-level cap, status bar numbers all correct including boosted
+health, hostile-detection toggle); decide whether to fix the Part 7 HUD-
+panel gap and the status-bar XP-bar-styling simplification noted above.
 
 ────────────────────────────────────────────────────────
 SESSION 43 continued — NAMED PROFILES FOR ENCHANTS/EFFECTS (RED TERMINAL)

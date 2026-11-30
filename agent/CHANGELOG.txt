@@ -3,6 +3,50 @@ NILO — CHANGELOG
 Newest first. Dates are approximate session dates.
 
 ────────────────────────────────────────────────────────
+2026-08-28 (session 44)
+────────────────────────────────────────────────────────
+Per-ability progression system for solsai's combat toolkit, plus a shield
+push/centering rework and two new RED TERMINAL panels — see CHECKLIST.txt's
+"SESSION 44" for full detail. Highlights:
+
+- New AbilityLevelManager.java: Arrow/Shield/Gauntlet/Clone each level up
+  independently from usage + kills (kill attribution via a new
+  ServerLivingEntityEvents.AFTER_DEATH hook and a per-entity owner registry
+  each Manager populates). Scales each ability's own power (arrow/shield
+  counts, clone damage, gauntlet max health) from a weak floor to today's
+  existing ceiling — nothing gets stronger than before, only the ramp-up
+  is new. A fresh character starts at level 0/1 in every ability, by design.
+- Enchant active levels are now player-pickable (EnchantTracker's active
+  set became level-aware), capped by a combined level (sum of the 4
+  abilities above) mapped onto each enchant's real, possibly modpack-
+  extended registry max. Status effects deliberately excluded.
+- Shield mob-push fixed: was applying additively once per nearby shield
+  (the "flings a mob very far" bug when shields cluster), now applies once
+  per mob with direction always away from the player, which also makes
+  pushing a trapped mob further inward structurally impossible.
+- Shield's aim-following position now sits slightly below the crosshair
+  instead of dead on it, plus a new live-tunable lateral calibration
+  slider added after live testing found a separate, pre-existing rightward
+  drift traced to the shield item model's own render pivot, not the
+  position math (which was proven symmetric).
+- New always-visible RED TERMINAL status bar (level bars + combined level +
+  precise health/hunger/kills/deaths/days-without-sleep, red/black/gold) and
+  a toggleable hostile-entity HUD detector mirroring Hacker Vision's visual
+  style (world-space box only — its screen-space info panel wasn't built,
+  a confirmed gap found in a post-implementation audit, not yet fixed).
+- Also this session: prizmo-system's ability keybinds were firing even with
+  the mod deactivated (missing a BotTracker.enabled check on one shared
+  block); RED TERMINAL profile "add" (union) button next to "load"
+  (replace); BARRAGE/CIRCLES' always-on auto-conjure decoupled into its own
+  toggle, independent of fire mode; a 10px click/render mismatch on the
+  base-value typed-input boxes; agent/ doc cleanup (removed stale/
+  superseded files, see CHECKLIST.txt).
+
+Not deployed, not committed, not live-tested this session — solsai
+1.10.16 -> 1.10.19, prizmo-system 0.1.30 -> 0.1.34, jars built and sitting
+in build/libs/ only.
+
+────────────────────────────────────────────────────────
 2026-08-05 (session 17)
 ────────────────────────────────────────────────────────
 Objective shift: audit already-claimed-working mechanics instead of adding
