@@ -500,7 +500,7 @@ function startDiscord() {
         hour: '2-digit', minute: '2-digit', hour12: false,
       });
       lastAwakeNoticeTime = Date.now();
-      await toDiscord(`NILO is awake (${now}). Type \`#status\` to check in.`);
+      await toDiscord(`NILO is awake (${now}). Type #status to check in.`);
     } catch (err) {
       console.error('[DISCORD] Could not fetch bridge channel:', err.message);
     }
@@ -514,9 +514,17 @@ function startDiscord() {
 
   discordClient.on('error', (err) => console.error('[DISCORD] Client error:', err.message));
 
-  discordClient.login(DISCORD_TOKEN).catch(err => {
-    console.error('[DISCORD] Login failed:', err.message);
-  });
+  // Login with retry so transient DNS/network failures don't kill the bridge
+  // for the rest of the process — nilo must stay reachable on Discord even
+  // when the Minecraft server is down.
+  (function attemptLogin(attempt) {
+    discordClient.login(DISCORD_TOKEN).catch(err => {
+      console.error(`[DISCORD] Login failed (attempt ${attempt}):`, err.message);
+      const delay = Math.min(30000, 2000 * attempt);
+      console.log(`[DISCORD] Retrying login in ${delay}ms...`);
+      setTimeout(() => attemptLogin(attempt + 1), delay);
+    });
+  })(1);
 
   console.log('[DISCORD] Client starting...');
 }

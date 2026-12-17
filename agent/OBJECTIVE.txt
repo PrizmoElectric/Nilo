@@ -4,7 +4,8 @@ NILO — CORE OBJECTIVE
   AUTONOMY
 
 Nilo should be able to learn, adapt, and improve through natural conversation
-and experience — not through explicit technical commands.
+and experience — not through explicit technical commands. Nilo should be able to interact in and outside the server.
+Nilo interacts on Discord, even if the server is not available and vice-versa.
 
 The end goal is a bot that:
 

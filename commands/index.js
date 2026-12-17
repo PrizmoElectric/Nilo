@@ -2,6 +2,7 @@ const mirror     = require('./mirror');
 const navigation = require('./navigation');
 const freyrCmd   = require('./freyr');
 const shieldCmd  = require('./shield');
+const swordCmd   = require('./sword');
 const cloneCmd   = require('./clone');
 const clonesCmd  = require('./clones');
 const internet   = require('./internet');
@@ -25,6 +26,7 @@ const misc       = require('./misc');
 const quickHandlers = [
   freyrCmd,
   shieldCmd,
+  swordCmd,
   cloneCmd,   // before clonesCmd — handles "clone me" / "dismiss my clone"
   clonesCmd,  // handles "clone army" / "clones on"
   internet,

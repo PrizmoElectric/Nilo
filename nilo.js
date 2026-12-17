@@ -964,7 +964,8 @@ function deliverSwitchFailure(sw) {
   wss.on('connection', ws => {
     cliClients.add(ws);
     const bot = state.activeBotRef;
-    const status = bot ? `connected to ${getServerConfig().host}` : 'bot offline';
+    const sc = getServerConfig();
+    const status = bot ? `connected to ${sc.host}` : `Minecraft server unreachable (${sc.host}:${sc.port}) — nilo is up`;
     ws.send(JSON.stringify({ type: 'status', text: status }));
 
     ws.on('message', async data => {
@@ -983,7 +984,23 @@ function deliverSwitchFailure(sw) {
       }
 
       const bot = state.activeBotRef;
-      if (!bot) { ws.send(JSON.stringify({ type: 'error', text: 'Bot not connected.' })); return; }
+      if (!bot) {
+        // No game connection yet — still chat with Letta directly instead of
+        // failing outright, just without game state (inventory, actions, etc).
+        try {
+          ws.send(JSON.stringify({ type: 'status', text: 'thinking...' }));
+          const lang = detectLanguage(message);
+          const searchCtx = await getSearchContext(message);
+          const searchPrefix = searchCtx ? `${searchCtx}\n\n` : '';
+          const ctx = `${sessionHintFor(MASTER)}${searchPrefix}${MASTER} says: ${message}\n[Not connected to the Minecraft server right now — no inventory or game actions available. Respond in: ${lang}]`;
+          const raw = await queryLetta(ctx);
+          const { text } = parseAction(raw);
+          if (text) ws.send(JSON.stringify({ type: 'nilo', text }));
+        } catch (err) {
+          ws.send(JSON.stringify({ type: 'error', text: err.message }));
+        }
+        return;
+      }
 
       try {
         // Local terminal CLI (shell access required) — treated as a dedicated

@@ -1,6 +1,7 @@
 // letta.js — Letta API client (with local Ollama fallback) and response parsing
 
 const { LETTA_URL, OLLAMA_URL, OLLAMA_MODEL, NILO_FALLBACK_PERSONA } = require('./config');
+const vllm = require('./vllm-manager');
 
 const LETTA_TIMEOUT_MS = 30_000;
 
@@ -87,6 +88,7 @@ async function fetchOllamaRaw(userMessage) {
 // blip, etc.) transparently falls back to a local Ollama model.
 
 async function queryLetta(userMessage) {
+  await vllm.ensureRunning();
   let raw;
   try {
     raw = await fetchLettaRaw(userMessage);
@@ -94,6 +96,7 @@ async function queryLetta(userMessage) {
     console.warn(`[LETTA] ${err.message} — falling back to local Ollama (${OLLAMA_MODEL})`);
     raw = await fetchOllamaRaw(userMessage);
   }
+  vllm.resetIdle();
   return cleanText(raw);
 }
 
